@@ -13,9 +13,7 @@
         "copy:flac"
       ],
       "AudioEncoderFallback": "ac3",
-      "AudioLanguageList": [
-        "eng"
-      ],
+      "AudioLanguageList": [],
       "AudioList": [
         {
           "AudioBitrate": 384,
@@ -83,7 +81,7 @@
       "SubtitleAddCC": false,
       "SubtitleAddForeignAudioSearch": false,
       "SubtitleAddForeignAudioSubtitle": false,
-      "SubtitleBurnBehavior": "first",
+      "SubtitleBurnBehavior": "none",
       "SubtitleBurnBDSub": false,
       "SubtitleBurnDVDSub": false,
       "SubtitleLanguageList": [

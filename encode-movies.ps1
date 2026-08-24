@@ -4,14 +4,15 @@ param(
     [string]$PresetJson,
     [string]$HandBrakePath = "handbrakecli",
     [string]$OutputDir = "C:\temp\encode",
-[string]$FinalDest = "X:\Movies",
+    [string]$FinalDest = "X:\Movies",
     [string]$ArchiveDir = "N:\temp",
     [string]$LogDir = "logs",
     [string]$PresetName = "Plex",
     [switch]$DryRun = $true,
     [switch]$Encode = $false,
     [switch]$KeepLocal,
-    [switch]$NoArchive
+    [switch]$NoArchive,
+    [switch]$Force
 )
 
 # Allow -Encode to override dry run
@@ -90,9 +91,11 @@ function Write-Log {
     $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
     $LogEntry = "[$Timestamp] [$Level] $Message"
     
-    Add-Content -Path $LogFile -Value $LogEntry
+    Add-Content -Path $LogFile -Value $LogEntry -Encoding utf8
     Write-Host $LogEntry
 }
+
+$script:ParCache = @{}
 
 # Ensure directories exist
 if (-not (Test-Path $SourceDir)) {
@@ -102,6 +105,21 @@ if (-not (Test-Path $SourceDir)) {
 
 if (-not (Test-Path $PresetJson)) {
     Write-Error "Preset JSON file '$PresetJson' does not exist."
+    exit 1
+}
+
+try {
+    $PresetData = Get-Content -Raw -Path $PresetJson -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $AvailablePresets = @($PresetData.PresetList | ForEach-Object { $_.PresetName })
+    if ($AvailablePresets -notcontains $PresetName) {
+        Write-Log "ERROR: Preset '$PresetName' not found in '$PresetJson'. Available: $($AvailablePresets -join ', ')" "ERROR"
+        Write-Error "Preset '$PresetName' not found in '$PresetJson'"
+        exit 1
+    }
+}
+catch {
+    Write-Log "ERROR: Could not parse preset JSON '$PresetJson': $_" "ERROR"
+    Write-Error "Could not parse preset JSON '$PresetJson': $_"
     exit 1
 }
 
@@ -255,8 +273,6 @@ function Detect-DirectoryMode {
         # Subdirectory check failed, treat as flat mode
         $SubdirCount = 0
     }
-    
-    Write-Log "[DEBUG] Detect-DirectoryMode: DirectFiles=$($DirectFiles.Count), SubdirsWithMkv=$SubdirCount" "INFO"
     
     if ($SubdirCount -gt 0 -and $DirectFiles.Count -eq 0) {
         return "Nested"
@@ -463,11 +479,17 @@ function Get-SourcePixelAspectRatio {
         [string]$HandBrakePath
     )
 
+    $cacheKey = Split-Path -Parent $InputFile
+    if ($script:ParCache.ContainsKey($cacheKey)) {
+        return $script:ParCache[$cacheKey]
+    }
+
     $scanOutput = & $HandBrakePath -i $InputFile --scan --title 1 2>&1
     $scanExitCode = $LASTEXITCODE
 
     if ($scanExitCode -ne 0) {
         Write-Log "Warning: Could not scan source aspect ratio for $InputFile (exit code: $scanExitCode). Continuing without an override." "WARNING"
+        $script:ParCache[$cacheKey] = $null
         return $null
     }
 
@@ -477,7 +499,9 @@ function Get-SourcePixelAspectRatio {
             $parHeight = [int]$matches[2]
 
             if ($parWidth -gt 0 -and $parHeight -gt 0) {
-                return "$parWidth`:$parHeight"
+                $result = "$parWidth`:$parHeight"
+                $script:ParCache[$cacheKey] = $result
+                return $result
             }
         }
     }
@@ -488,12 +512,15 @@ function Get-SourcePixelAspectRatio {
             $parHeight = [int]$matches[2]
 
             if ($parWidth -gt 0 -and $parHeight -gt 0) {
-                return "$parWidth`:$parHeight"
+                $result = "$parWidth`:$parHeight"
+                $script:ParCache[$cacheKey] = $result
+                return $result
             }
         }
     }
 
     Write-Log "Warning: Could not detect a valid source aspect ratio for $InputFile. Continuing without an override." "WARNING"
+    $script:ParCache[$cacheKey] = $null
     return $null
 }
 
@@ -626,6 +653,14 @@ function Invoke-HandBrakeEncoding {
     }
     else {
         Write-Log "Failed to encode - Exit code: $exitCode" "ERROR"
+        if (Test-Path $OutputPath) {
+            try {
+                Remove-Item $OutputPath -Force -ErrorAction SilentlyContinue
+            }
+            catch {
+                Write-Log "Warning: Could not clean up partial output file: $OutputPath" "WARNING"
+            }
+        }
         return @{ Success = $false; Fallback = $false; ExitCode = $exitCode; Error = "HandBrake returned exit code $exitCode" }
     }
 }
@@ -790,13 +825,8 @@ foreach ($Extra in $ExtraFiles) {
     $PlexDirectory = $ExtraTypeMapping[$ExtraType]
     $DescriptiveName = Get-ExtraDescriptiveName -Filename $Extra.Name -MovieName $MovieName
     
-    Write-Log "[DEBUG] Extra: $($Extra.Name) -> MovieName: $MovieName (Mode: $DirectoryMode)" "INFO"
-    
-    # Create movie directory and extras subdirectory
     $MovieDir = Join-Path $OutputDir $MovieName
     $ExtraDir = Join-Path $MovieDir $PlexDirectory
-    
-    Write-Log "[DEBUG] MovieDir: $MovieDir, ExtraDir: $ExtraDir" "INFO"
     
     if (-not (Test-Path $ExtraDir) -and $DryRun) {
         Write-Log "[DRY RUN] Would create directory: $ExtraDir" "INFO"
@@ -833,7 +863,6 @@ foreach ($Extra in $ExtraFiles) {
     $OutputPath = Join-Path $ExtraDir $OutputFileName
 
     Write-Log "Encoding extra [$ExtraType]: $($Extra.Name) -> $PlexDirectory/$OutputFileName" "INFO"
-    Write-Log "[DEBUG] Full output path: $OutputPath" "INFO"
 
     if ($DryRun) {
         $DryRunPlan += [PSCustomObject]@{
@@ -842,6 +871,16 @@ foreach ($Extra in $ExtraFiles) {
             Source = $Extra.Name
             Output = $OutputPath
         }
+    }
+
+    if ((Test-Path $OutputPath) -and -not $Force) {
+        Write-Log "Skipping already exists: $OutputPath (use -Force to overwrite)" "WARNING"
+        $SuccessCount++
+        if (-not $MovieSourceFiles.ContainsKey($MovieName)) {
+            $MovieSourceFiles[$MovieName] = @()
+        }
+        $MovieSourceFiles[$MovieName] += $Extra.FullName
+        continue
     }
     
     $result = Invoke-HandBrakeEncoding -InputFile $Extra.FullName -OutputPath $OutputPath -PresetJson $PresetJson -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun $DryRun -Description "extra $ExtraType of $MovieName"
@@ -910,8 +949,18 @@ if ($Files.Count -eq 1) {
                 Output = $OutputPath
             }
         }
-        
-        $result = Invoke-HandBrakeEncoding -InputFile $File.FullName -OutputPath $OutputPath -PresetJson $PresetJson -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun $DryRun -Description $File.Name
+
+        if ((Test-Path $OutputPath) -and -not $Force) {
+            Write-Log "Skipping already exists: $OutputPath (use -Force to overwrite)" "WARNING"
+            $SuccessCount++
+            $GroupHadSuccess = $true
+            if (-not $MovieSourceFiles.ContainsKey($MovieName)) {
+                $MovieSourceFiles[$MovieName] = @()
+            }
+            $MovieSourceFiles[$MovieName] += $File.FullName
+        }
+        else {
+            $result = Invoke-HandBrakeEncoding -InputFile $File.FullName -OutputPath $OutputPath -PresetJson $PresetJson -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun $DryRun -Description $File.Name
         
         if ($result.Success) {
             $SuccessCount++
@@ -931,6 +980,7 @@ if ($Files.Count -eq 1) {
                 Error = $result.Error
             }
             $FailureCount++
+            }
         }
     }
     else {
@@ -999,10 +1049,9 @@ if ($Files.Count -eq 1) {
                     Output = $OutputPath
                 }
             }
-            
-            $result = Invoke-HandBrakeEncoding -InputFile $File.FullName -OutputPath $OutputPath -PresetJson $PresetJson -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun $DryRun -Description "part $PartNumber of $MovieName"
-            
-            if ($result.Success) {
+
+            if ((Test-Path $OutputPath) -and -not $Force) {
+                Write-Log "Skipping already exists: $OutputPath (use -Force to overwrite)" "WARNING"
                 $SuccessCount++
                 $GroupHadSuccess = $true
                 if (-not $MovieSourceFiles.ContainsKey($MovieName)) {
@@ -1011,15 +1060,27 @@ if ($Files.Count -eq 1) {
                 $MovieSourceFiles[$MovieName] += $File.FullName
             }
             else {
-                $FailureLog += @{
-                    File = $File.FullName
-                    Type = "Movie (Part $PartNumber)"
-                    Prefix = $MovieName
-                    ExitCode = $result.ExitCode
-                    Fallback = $result.Fallback
-                    Error = $result.Error
+                $result = Invoke-HandBrakeEncoding -InputFile $File.FullName -OutputPath $OutputPath -PresetJson $PresetJson -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun $DryRun -Description "part $PartNumber of $MovieName"
+                
+                if ($result.Success) {
+                    $SuccessCount++
+                    $GroupHadSuccess = $true
+                    if (-not $MovieSourceFiles.ContainsKey($MovieName)) {
+                        $MovieSourceFiles[$MovieName] = @()
+                    }
+                    $MovieSourceFiles[$MovieName] += $File.FullName
                 }
-                $FailureCount++
+                else {
+                    $FailureLog += @{
+                        File = $File.FullName
+                        Type = "Movie (Part $PartNumber)"
+                        Prefix = $MovieName
+                        ExitCode = $result.ExitCode
+                        Fallback = $result.Fallback
+                        Error = $result.Error
+                    }
+                    $FailureCount++
+                }
             }
             
             $PartNumber++
@@ -1130,7 +1191,16 @@ if ($CopyJobs.Count -gt 0 -and -not $DryRun) {
     
     $copyFailures = 0
     foreach ($job in $CopyJobs) {
-        $null = $job | Wait-Job
+        $waitResult = $job | Wait-Job -Timeout 1800
+        if ($null -eq $waitResult) {
+            Write-Log "Copy timed out after 30 min for $($job.Name) — stopping job" "ERROR"
+            try { $job | Stop-Job -ErrorAction SilentlyContinue } catch {}
+            $jobError = $job | Receive-Job -ErrorAction SilentlyContinue
+            Write-Log "Copy failed (timeout) for $($job.Name -replace '^Copy-',''): $jobError" "ERROR"
+            $copyFailures++
+            $job | Remove-Job -Force -ErrorAction SilentlyContinue
+            continue
+        }
         $jobState = $job.State
         $jobName = $job.Name
         $movieName = $jobName -replace '^Copy-', ''
@@ -1162,12 +1232,17 @@ if ($jobState -eq 'Completed') {
                         $sourceDir = Split-Path $MovieSourceFiles[$movieName][0] -Parent
                         if (Test-Path $sourceDir) {
                             $destDir = Join-Path $ArchiveDir (Split-Path $sourceDir -Leaf)
-                            try {
-                                Move-Item -Path $sourceDir -Destination $destDir -Force -ErrorAction Stop
-                                Write-Log "Archived source directory: $sourceDir -> $destDir" "INFO"
+                            if ((Test-Path $destDir) -and -not $Force) {
+                                Write-Log "Archive destination already exists, skipping: $destDir (use -Force to overwrite)" "WARNING"
                             }
-                            catch {
-                                Write-Log "Failed to archive directory $sourceDir -> $destDir`: $_" "WARNING"
+                            else {
+                                try {
+                                    Move-Item -Path $sourceDir -Destination $destDir -Force -ErrorAction Stop
+                                    Write-Log "Archived source directory: $sourceDir -> $destDir" "INFO"
+                                }
+                                catch {
+                                    Write-Log "Failed to archive directory $sourceDir -> $destDir`: $_" "WARNING"
+                                }
                             }
                         }
                     }
@@ -1187,12 +1262,17 @@ if ($jobState -eq 'Completed') {
                         foreach ($srcFile in $MovieSourceFiles[$movieName]) {
                             if (Test-Path $srcFile) {
                                 $destFile = Join-Path $archiveSubDir (Split-Path $srcFile -Leaf)
-try {
-                                    Move-Item -Path $srcFile -Destination $destFile -Force -ErrorAction Stop
-                                    Write-Log "Archived source: $srcFile -> $destFile" "INFO"
+                                if ((Test-Path $destFile) -and -not $Force) {
+                                    Write-Log "Archive destination already exists, skipping: $destFile (use -Force to overwrite)" "WARNING"
                                 }
-                                catch {
-                                    Write-Log "Failed to archive $srcFile -> $destFile`: $_" "WARNING"
+                                else {
+                                    try {
+                                        Move-Item -Path $srcFile -Destination $destFile -Force -ErrorAction Stop
+                                        Write-Log "Archived source: $srcFile -> $destFile" "INFO"
+                                    }
+                                    catch {
+                                        Write-Log "Failed to archive $srcFile -> $destFile`: $_" "WARNING"
+                                    }
                                 }
                             }
                         }
@@ -1213,8 +1293,14 @@ try {
     
     if ($copyFailures -eq 0 -and -not $KeepLocal) {
         if (Test-Path $OutputDir) {
-            Remove-Item -Path $OutputDir -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Log "Cleaned up local temp directory: $OutputDir" "INFO"
+            $remaining = @(Get-ChildItem -Path $OutputDir -Force -ErrorAction SilentlyContinue)
+            if ($remaining.Count -eq 0) {
+                Remove-Item -Path $OutputDir -Force -ErrorAction SilentlyContinue
+                Write-Log "Cleaned up local temp directory: $OutputDir" "INFO"
+            }
+            else {
+                Write-Log "Local temp not empty ($($remaining.Count) item(s) remain) — skipping blanket cleanup of $OutputDir" "WARNING"
+            }
         }
     }
     elseif ($copyFailures -gt 0) {

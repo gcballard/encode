@@ -10,7 +10,8 @@ param(
     [int]$StartingEpisode = 1,
     [switch]$DryRun = $true,
     [switch]$Encode = $false,
-    [switch]$Help = $false
+    [switch]$Help = $false,
+    [switch]$Force
 )
 
 if ($Encode) {
@@ -33,7 +34,7 @@ function Write-Log {
     if (-not (Test-Path $LogDirPath)) {
         New-Item -ItemType Directory -Path $LogDirPath -Force | Out-Null
     }
-    Add-Content -Path $LogFile -Value $LogEntry
+    Add-Content -Path $LogFile -Value $LogEntry -Encoding utf8
     Write-Host $LogEntry
 }
 
@@ -114,6 +115,37 @@ if ($Help -or [string]::IsNullOrWhiteSpace($SourceDir) -or [string]::IsNullOrWhi
     exit 0
 }
 
+try {
+    $null = Get-Command $HandBrakePath -ErrorAction Stop
+}
+catch {
+    Write-Log "ERROR: HandBrake CLI not found at '$HandBrakePath'. Verify HandBrake is installed and in PATH." "ERROR"
+    Write-Error "HandBrake CLI not found at '$HandBrakePath'"
+    exit 1
+}
+
+if (-not (Test-Path $PresetJson)) {
+    Write-Log "ERROR: Preset JSON file '$PresetJson' does not exist." "ERROR"
+    Write-Error "Preset JSON file '$PresetJson' does not exist."
+    exit 1
+}
+
+try {
+    $PresetData = Get-Content -Raw -Path $PresetJson -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $AvailablePresets = @($PresetData.PresetList | ForEach-Object { $_.PresetName })
+    if ($AvailablePresets -notcontains $PresetName) {
+        Write-Log "ERROR: Preset '$PresetName' not found in '$PresetJson'. Available: $($AvailablePresets -join ', ')" "ERROR"
+        Write-Error "Preset '$PresetName' not found in '$PresetJson'"
+        exit 1
+    }
+}
+catch {
+    if ($_.Exception.Message -match "Preset.*not found") { throw }
+    Write-Log "ERROR: Could not parse preset JSON '$PresetJson': $_" "ERROR"
+    Write-Error "Could not parse preset JSON '$PresetJson': $_"
+    exit 1
+}
+
 # Ensure source directory exists
 if (-not (Test-Path $SourceDir)) {
     Write-Error "Source directory '$SourceDir' does not exist."
@@ -141,6 +173,61 @@ if (-not (Test-Path $ShowFolder)) {
     }
 }
 
+$script:ParCache = @{}
+
+# Detect source pixel aspect ratio from a HandBrake scan so anamorphic DVD
+# sources do not inherit an invalid PAR from the preset.
+function Get-SourcePixelAspectRatio {
+    param(
+        [string]$InputFile,
+        [string]$HandBrakePath
+    )
+
+    $cacheKey = Split-Path -Parent $InputFile
+    if ($script:ParCache.ContainsKey($cacheKey)) {
+        return $script:ParCache[$cacheKey]
+    }
+
+    $scanOutput = & $HandBrakePath -i $InputFile --scan --title 1 2>&1
+    $scanExitCode = $LASTEXITCODE
+
+    if ($scanExitCode -ne 0) {
+        Write-Log "Warning: Could not scan source aspect ratio for $InputFile (exit code: $scanExitCode). Continuing without an override." "WARNING"
+        $script:ParCache[$cacheKey] = $null
+        return $null
+    }
+
+    foreach ($line in $scanOutput) {
+        if ($line -match 'pixel aspect:\s*(\d+)\s*/\s*(\d+)') {
+            $parWidth = [int]$matches[1]
+            $parHeight = [int]$matches[2]
+
+            if ($parWidth -gt 0 -and $parHeight -gt 0) {
+                $result = "$parWidth`:$parHeight"
+                $script:ParCache[$cacheKey] = $result
+                return $result
+            }
+        }
+    }
+
+    foreach ($line in $scanOutput) {
+        if ($line -match 'using bitstream PAR\s+(\d+):(\d+)') {
+            $parWidth = [int]$matches[1]
+            $parHeight = [int]$matches[2]
+
+            if ($parWidth -gt 0 -and $parHeight -gt 0) {
+                $result = "$parWidth`:$parHeight"
+                $script:ParCache[$cacheKey] = $result
+                return $result
+            }
+        }
+    }
+
+    Write-Log "Warning: Could not detect a valid source aspect ratio for $InputFile. Continuing without an override." "WARNING"
+    $script:ParCache[$cacheKey] = $null
+    return $null
+}
+
 function Invoke-SeasonEncode {
     param(
         [string]$SourceDir,
@@ -151,7 +238,8 @@ function Invoke-SeasonEncode {
         [string]$PresetName,
         [string]$HandBrakePath,
         [int]$StartingEpisode = 1,
-        [switch]$DryRun
+        [switch]$DryRun,
+        [switch]$Force
     )
 
     $SeasonFormatted = "{0:D2}" -f $SeasonNumber
@@ -168,8 +256,7 @@ function Invoke-SeasonEncode {
 
     Write-Log "Scanning $SourceDir for MKV files..." "INFO"
 
-    # Find all MKV files recursively, sort by parent directory then filename
-    $MkvFiles = Get-ChildItem -Path $SourceDir -Recurse -Filter "*.mkv" | Sort-Object DirectoryName, Name
+    $MkvFiles = @(Get-ChildItem -Path $SourceDir -Recurse -Filter "*.mkv" -File -ErrorAction SilentlyContinue | Sort-Object DirectoryName, Name)
 
     if ($MkvFiles.Count -eq 0) {
         Write-Log "No MKV files found in $SourceDir" "WARNING"
@@ -204,8 +291,13 @@ function Invoke-SeasonEncode {
         $EpisodeNumber++
     }
 
-    # Reset for actual encoding
     foreach ($Mapping in $FileMappings) {
+        if ((Test-Path $Mapping.OutputPath) -and -not $Force) {
+            Write-Log "Skipping already exists: $($Mapping.OutputPath) (use -Force to overwrite)" "WARNING"
+            $SuccessCount++
+            continue
+        }
+
         $HandbrakeArgs = @(
             '-i', $Mapping.File.FullName
             '-o', $Mapping.OutputPath
@@ -218,11 +310,38 @@ function Invoke-SeasonEncode {
             $SuccessCount++
         }
         else {
+            $sourcePixelAspectRatio = Get-SourcePixelAspectRatio -InputFile $Mapping.File.FullName -HandBrakePath $HandBrakePath
+            if (-not [string]::IsNullOrWhiteSpace($sourcePixelAspectRatio) -and $sourcePixelAspectRatio -ne "1:1") {
+                Write-Log "Detected source pixel aspect ratio $sourcePixelAspectRatio for $($Mapping.File.Name)" "INFO"
+                $HandbrakeArgs += @('--pixel-aspect', $sourcePixelAspectRatio)
+            }
+
             Write-Log "Encoding $($Mapping.File.Name) → $($Mapping.OutputPath)" "INFO"
             & $HandBrakePath @HandbrakeArgs
+            $exitCode = $LASTEXITCODE
 
-            if ($LASTEXITCODE -ne 0) {
-                Write-Log "Failed to encode $($Mapping.File.Name) (exit code: $LASTEXITCODE)" "ERROR"
+            if ($exitCode -eq -1073741676) {
+                Write-Log "HandBrake crash detected (exit code -1073741676). Retrying with software x265 encoder..." "WARNING"
+                if (Test-Path $Mapping.OutputPath) {
+                    try { Remove-Item $Mapping.OutputPath -Force -ErrorAction SilentlyContinue } catch { Write-Log "Warning: Could not clean up partial output file: $($Mapping.OutputPath)" "WARNING" }
+                }
+                $fallbackArgs = $HandbrakeArgs + @('-e', 'x265')
+                Write-Log "Attempt 2/2: Encoding with x265 software encoder fallback" "INFO"
+                & $HandBrakePath @fallbackArgs
+                $exitCode = $LASTEXITCODE
+                if ($exitCode -eq 0) {
+                    Write-Log "Successfully encoded with x265 fallback: $($Mapping.OutputPath)" "SUCCESS"
+                    $SuccessCount++
+                }
+                else {
+                    Write-Log "Failed to encode with x265 fallback $($Mapping.File.Name) (exit code: $exitCode)" "ERROR"
+                    if (Test-Path $Mapping.OutputPath) { try { Remove-Item $Mapping.OutputPath -Force -ErrorAction SilentlyContinue } catch {} }
+                    $FailureCount++
+                }
+            }
+            elseif ($exitCode -ne 0) {
+                Write-Log "Failed to encode $($Mapping.File.Name) (exit code: $exitCode)" "ERROR"
+                if (Test-Path $Mapping.OutputPath) { try { Remove-Item $Mapping.OutputPath -Force -ErrorAction SilentlyContinue } catch { Write-Log "Warning: Could not clean up partial output file: $($Mapping.OutputPath)" "WARNING" } }
                 $FailureCount++
             }
             else {
@@ -263,7 +382,7 @@ if ($SeasonNumber -eq -1) {
             Write-Log "Processing $($SeasonDir.Name)..." "INFO"
             $Failures = Invoke-SeasonEncode -SourceDir $SeasonDir.FullName -DestBase $DestBase `
                 -ShowName $ShowName -SeasonNumber $CurrentSeason -PresetJson $PresetJson `
-                -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun:$DryRun
+                -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun:$DryRun -Force:$Force
             $GlobalFailureCount += $Failures
         }
 
@@ -278,7 +397,7 @@ if ($SeasonNumber -eq -1) {
         Write-Log "Source directory matches season pattern, processing season $CurrentSeason" "INFO"
         $Failures = Invoke-SeasonEncode -SourceDir $SourceDir -DestBase $DestBase `
             -ShowName $ShowName -SeasonNumber $CurrentSeason -PresetJson $PresetJson `
-            -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun:$DryRun
+            -PresetName $PresetName -HandBrakePath $HandBrakePath -DryRun:$DryRun -Force:$Force
         if ($Failures -gt 0 -and -not $DryRun) {
             exit 1
         }
@@ -295,7 +414,7 @@ else {
     $Failures = Invoke-SeasonEncode -SourceDir $SourceDir -DestBase $DestBase `
         -ShowName $ShowName -SeasonNumber $SeasonNumber -PresetJson $PresetJson `
         -PresetName $PresetName -HandBrakePath $HandBrakePath `
-        -StartingEpisode $StartingEpisode -DryRun:$DryRun
+        -StartingEpisode $StartingEpisode -DryRun:$DryRun -Force:$Force
     if ($Failures -gt 0 -and -not $DryRun) {
         exit 1
     }
