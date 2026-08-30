@@ -1,7 +1,6 @@
 # encode — AGENTS.md
 
 > Canonical reference for humans and LLM agents working in this repo.
-> `memory.md` is deprecated — its content is folded below. Do not create `memory.md` entries.
 
 ## Project Overview
 
@@ -16,7 +15,24 @@ PowerShell 7+ scripts for batch encoding ripped MKV media with HandBrake CLI (`h
 | `plexDVD2025.json` | HandBrake preset (H.265 `vce_h265`, 1080p, AAC). **Bad preset silently ruins every encode** — see Preset Gotchas |
 | `IMPROVEMENTS.md` | Prioritized backlog with effort/severity/acceptance criteria. Read before starting work |
 | `logs/` | Timestamped log output (`logs/encode-movies-*.log`, `logs/encode-tv-*.log`) |
-| `memory.md` | Deprecated — use this file |
+
+## Parameters (`encode-movies.ps1`)
+
+| Param | Default | Description |
+|---|---|---|
+| `-SourceDir` | _(required)_ | Source folder with MKV files |
+| `-PresetJson` | _(required)_ | HandBrake preset JSON file |
+| `-OutputDir` | `C:\temp\encode` | Local scratch directory for encoding |
+| `-FinalDest` | `X:\Movies` | Final network destination (copied after encode) |
+| `-ArchiveDir` | `N:\temp` | Source MKVs moved here after successful encode + copy |
+| `-HandBrakePath` | `handbrakecli` | HandBrake CLI executable |
+| `-PresetName` | `Plex` | Preset name from JSON |
+| `-LogDir` | `logs` | Log output directory |
+| `-DryRun` | `$true` | Preview without encoding (default ON for safety) |
+| `-Encode` | off | Override dry-run and actually encode |
+| `-KeepLocal` | off | Keep `OutputDir` after copy (normally auto-cleaned) |
+| `-NoArchive` | off | Skip moving source MKVs to `ArchiveDir` after copy |
+| `-IncludeExtras` | off | Encode extras (trailers/featurettes/etc.) — skipped by default |
 
 ## Architecture
 
@@ -63,16 +79,16 @@ SourceDir (show root with Season NN/ or single season) → sort by DirectoryName
 
 ## Preset Gotchas (`plexDVD2025.json`)
 
-- `VideoEncoder: vce_h265` (AMD AMF, not NVENC). Fallback is `x265` software.
+- `VideoEncoder: vce_h265` (AMD AMF, not NVENC). Fallback is `x265` software on NVENC crash exit `-1073741676`.
 - `SubtitleBurnBehavior: none` + `SubtitleLanguageList: [eng]` — soft subs only, not burned (fixed #23).
 - `AudioLanguageList: []` — all languages kept (fixed #24).
 - Any preset change affects every encode — test with `ffprobe` after changing.
 
 ## Performance & Safety Notes
 
-- **Background copy**: `Start-Job` per movie, `Wait-Job -Timeout 1800` (30 min); timed-out jobs are stopped and local files kept (fixed #4).
-- **Archival**: `Test-Path` guard before `Move-Item`; skips existing dest unless `-Force` (fixed #5 / #31).
-- **Cleanup**: only removes `OutputDir` if empty after successful copies; otherwise warns and keeps files (mitigated #6).
+- **Background copy**: `Start-Job` per movie, `Wait-Job -Timeout 1800` (30 min); timed-out jobs are stopped and local files kept (fixed #4). Encode is to local `OutputDir` (`C:\temp\encode`) for fast writes; copy to `FinalDest` runs in background so next encode starts immediately.
+- **Archival**: after successful copy to `FinalDest`, sources move to `ArchiveDir` (`N:\temp`). Independent of `-KeepLocal`; disable with `-NoArchive`. `Test-Path` guard before `Move-Item`; skips existing dest unless `-Force` (fixed #5 / #31). Nested mode: if all files in group succeeded, entire source subdirectory moves atomically (captures `.srt`/`.jpg` companions); otherwise per-file move to `ArchiveDir/MovieName/` with warning.
+- **Cleanup**: only removes `OutputDir` if empty after successful copies; otherwise warns and keeps files (mitigated #6). Use `-KeepLocal` to retain local encodes.
 - **PAR scan**: cached per directory via `$ParCache` — one `--scan` per parent dir (fixed #8).
 - **GPU contention**: concurrent `vce_h265`/`nvenc` encodes OOM VRAM — don't parallelize without cap.
 - **Long paths**: Windows MAX_PATH 260 can still be hit — deferred (#26), add check only if observed.

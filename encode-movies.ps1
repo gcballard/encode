@@ -12,7 +12,8 @@ param(
     [switch]$Encode = $false,
     [switch]$KeepLocal,
     [switch]$NoArchive,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$IncludeExtras
 )
 
 # Allow -Encode to override dry run
@@ -43,6 +44,7 @@ OPTIONAL PARAMETERS
   -Encode                 Override and actually encode (equivalent to -DryRun:\$false)
   -KeepLocal              Don't delete local temp files in OutputDir after copy to FinalDest
   -NoArchive              Don't move source MKVs to ArchiveDir after successful copy
+  -IncludeExtras          Encode extras (trailers, featurettes, etc.) — off by default, extras are skipped unless passed
 
 EXAMPLES
   Preview (dry run):
@@ -53,6 +55,9 @@ EXAMPLES
 
   Keep local files after copy:
     .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json -Encode -KeepLocal
+
+  Include extras (trailers, featurettes, etc.):
+    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json -Encode -IncludeExtras
 
   Custom archive directory:
     .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json -Encode -ArchiveDir "N:\temp"
@@ -768,9 +773,15 @@ Write-Log "Directory mode: $DirectoryMode" "INFO"
 # Separate extras from regular movies
 $MovieFiles = @()
 $ExtraFiles = @()
+$SkippedExtras = @()
 
 foreach ($File in $MkvFiles) {
     if (IsExtra $File.FullName) {
+        if (-not $IncludeExtras) {
+            $SkippedExtras += $File
+            Write-Log "Skipping extra (use -IncludeExtras to encode): $($File.Name) -> type: $(Get-ExtraTypeFromPath $File.FullName)" "INFO"
+            continue
+        }
         $ExtraFiles += $File
         Write-Log "Extra detected: $($File.Name) -> type: $(Get-ExtraTypeFromPath $File.FullName)" "INFO"
     }
@@ -781,7 +792,10 @@ foreach ($File in $MkvFiles) {
 }
 
 if ($ExtraFiles.Count -gt 0) {
-    Write-Log "Found $($ExtraFiles.Count) extra file(s)" "INFO"
+    Write-Log "Found $($ExtraFiles.Count) extra file(s) — encoding enabled via -IncludeExtras" "INFO"
+}
+if ($SkippedExtras.Count -gt 0) {
+    Write-Log "Skipped $($SkippedExtras.Count) extra file(s) — pass -IncludeExtras to encode" "WARNING"
 }
 
 # Group files based on directory mode
@@ -1162,8 +1176,19 @@ if ($DryRun) {
     else {
         Write-Host "Copy skipped because -FinalDest is empty." -ForegroundColor Yellow
     }
+
+    if ($SkippedExtras.Count -gt 0) {
+        Write-Host ""
+        Write-Host "========== SKIPPED EXTRAS ========== (pass -IncludeExtras to encode)" -ForegroundColor Yellow
+        foreach ($skipped in ($SkippedExtras | Sort-Object { Get-ExtraTypeFromPath $_.FullName }, Name)) {
+            Write-Host ("  {0}: {1}" -f (Get-ExtraTypeFromPath $skipped.FullName), $skipped.Name) -ForegroundColor DarkGray
+        }
+    }
 }
 Write-Log "Successful: $SuccessCount" "SUCCESS"
+if ($SkippedExtras.Count -gt 0) {
+    Write-Log "Skipped $($SkippedExtras.Count) extra(s) — pass -IncludeExtras to encode" "WARNING"
+}
 Write-Log "Failed: $FailureCount" "ERROR"
 
 # Detailed failure information
