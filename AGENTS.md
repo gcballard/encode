@@ -52,7 +52,7 @@ SourceDir (show root with Season NN/ or single season) → sort by DirectoryName
 
 ## Conventions — Must Follow
 
-- **Language**: PowerShell 7+. Never guess library availability — check neighboring files / `Get-Command`.
+- **Language**: PowerShell 7+ for `*.ps1`; Python 3.10+ for `encode-*.py` + `encode_lib/`. Never guess library availability — check neighboring files / `Get-Command` (PS1) or imports + `shutil.which` (Python). Linux HW probe + x265 fallback lives in `encode_lib/common.py` (`build_args` overrides `--encoder-preset slow` + `--pixel-aspect` — VCE preset values are rejected by libx265).
 - **Logging**: use `Write-Log` helper only with `ValidateSet('INFO','ERROR','SUCCESS','WARNING')` — never other levels. Movies: CWD-relative `logs/`; TV: script-relative `$PSScriptRoot/logs/` (see IMPROVEMENTS.md #12 to unify).
 - **Parameters**: always `-SourceDir` (directory), `-PresetJson` (file path), `-PresetName`, `-DryRun`/`-Encode` switches. Do not invent parameter names.
 - **Dry-run by default**: `$DryRun = $true`; `-Encode` sets it to `$false`. Never change this default. Preview must be safe.

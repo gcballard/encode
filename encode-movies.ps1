@@ -7,7 +7,7 @@ param(
     [string]$FinalDest = "X:\Movies",
     [string]$ArchiveDir = "N:\temp",
     [string]$LogDir = "logs",
-    [string]$PresetName = "Plex",
+    [string]$PresetName = "Plex 2025 Hardware",
     [switch]$DryRun = $true,
     [switch]$Encode = $false,
     [switch]$KeepLocal,
@@ -48,19 +48,19 @@ OPTIONAL PARAMETERS
 
 EXAMPLES
   Preview (dry run):
-    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json
+    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\presets-plexDVD2025-hardware.json
 
   Actually encode (encodes locally, copies to X:\Movies in background):
-    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json -Encode
+    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\presets-plexDVD2025-hardware.json -Encode
 
   Keep local files after copy:
-    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json -Encode -KeepLocal
+    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\presets-plexDVD2025-hardware.json -Encode -KeepLocal
 
   Include extras (trailers, featurettes, etc.):
-    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json -Encode -IncludeExtras
+    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\presets-plexDVD2025-hardware.json -Encode -IncludeExtras
 
   Custom archive directory:
-    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\plexDVD2025.json -Encode -ArchiveDir "N:\temp"
+    .\encode-movies.ps1 -SourceDir "N:\Videos" -PresetJson .\presets-plexDVD2025-hardware.json -Encode -ArchiveDir "N:\temp"
 
 OUTPUT STRUCTURE
   <OutputDir>\<MovieName>\<MovieName>.mp4               (single file)

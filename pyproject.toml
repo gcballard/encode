@@ -1,0 +1,8 @@
+[project]
+name = "encode"
+version = "0.2.0"
+description = "Batch HandBrake encoders for Plex (Linux/Python port with HW probe + x265 fallback)"
+requires-python = ">=3.10"
+
+[tool.pyright]
+typeCheckingMode = "basic"

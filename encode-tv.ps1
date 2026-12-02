@@ -4,7 +4,7 @@ param(
     [string]$ShowName,
     [int]$SeasonNumber = -1,
     [string]$PresetJson,
-    [string]$PresetName = "Plex",
+    [string]$PresetName = "Plex 2025 Hardware",
     [string]$HandBrakePath = "handbrakecli",
     [string]$LogDir = "logs",
     [int]$StartingEpisode = 1,
@@ -47,10 +47,10 @@ USAGE
   .\encode-tv.ps1 -SourceDir <source_path> -DestBase <dest_path> -ShowName <show_name> -PresetJson <preset_path> [options]
 
   Auto-detect seasons (source has Season 01/, Season 02/, ... subdirectories):
-    .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -PresetJson .\plexDVD2025.json
+    .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -PresetJson .\presets-plexDVD2025-hardware.json
 
   Single season explicitly:
-    .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs\Season 01' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -SeasonNumber 1 -PresetJson .\plexDVD2025.json
+    .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs\Season 01' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -SeasonNumber 1 -PresetJson .\presets-plexDVD2025-hardware.json
 
 REQUIRED PARAMETERS
   -SourceDir <source_path>
@@ -63,7 +63,7 @@ REQUIRED PARAMETERS
       TV show name used in output folder and filenames
       (e.g., 'Scrubs (2001)', 'The Office (US)').
   -PresetJson <preset_path>
-      Path to HandBrake preset JSON file (e.g., '.\plexDVD2025.json').
+      Path to HandBrake preset JSON file (e.g., '.\presets-plexDVD2025-hardware.json').
 
 OPTIONAL PARAMETERS
   -SeasonNumber <season_num>
@@ -84,19 +84,19 @@ OPTIONAL PARAMETERS
 
 EXAMPLES
   1. Auto-detect all seasons from a show root, preview only:
-     .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -PresetJson .\plexDVD2025.json
+     .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -PresetJson .\presets-plexDVD2025-hardware.json
 
   2. Auto-detect all seasons and encode:
-     .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -PresetJson .\plexDVD2025.json -Encode
+     .\encode-tv.ps1 -SourceDir 'N:\TV\Scrubs' -DestBase 'Y:\TV' -ShowName 'Scrubs (2001)' -PresetJson .\presets-plexDVD2025-hardware.json -Encode
 
   3. Single season from a specific folder:
-     .\encode-tv.ps1 -SourceDir 'C:\videos\season1' -DestBase 'Y:\TV' -ShowName 'Andor' -SeasonNumber 1 -PresetJson .\plexDVD2025.json -Encode
+     .\encode-tv.ps1 -SourceDir 'C:\videos\season1' -DestBase 'Y:\TV' -ShowName 'Andor' -SeasonNumber 1 -PresetJson .\presets-plexDVD2025-hardware.json -Encode
 
   4. Starting from episode 5:
      .\encode-tv.ps1 -SourceDir 'C:\videos\season2' -DestBase 'Y:\TV' -ShowName 'The Office' -SeasonNumber 2 -PresetJson .\plex.json -StartingEpisode 5 -Encode
 
   5. Miniseries (Season 0):
-     .\encode-tv.ps1 -SourceDir 'C:\videos\roughriders' -DestBase 'Y:\TV' -ShowName 'Rough Riders (1997)' -SeasonNumber 0 -PresetJson .\plexDVD2025.json -Encode
+     .\encode-tv.ps1 -SourceDir 'C:\videos\roughriders' -DestBase 'Y:\TV' -ShowName 'Rough Riders (1997)' -SeasonNumber 0 -PresetJson .\presets-plexDVD2025-hardware.json -Encode
 
 OUTPUT STRUCTURE
   <DestBase>\<ShowName>\Season <NN>\<ShowName> - S<NN>E<NN>.mp4
